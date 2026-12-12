@@ -40,12 +40,24 @@
 #include <objc/runtime.h>
 #include <stdio.h>
 #include <string.h>
-#include <sys/proc.h>
-#include <sys/ptrace.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/types.h>
 #include <unistd.h>
+
+// iOS SDK khong ship sys/ptrace.h va sys/proc.h -> guard, tu dinh nghia hang so.
+#if __has_include(<sys/proc.h>)
+#include <sys/proc.h>
+#endif
+#if __has_include(<sys/ptrace.h>)
+#include <sys/ptrace.h>
+#endif
+#ifndef P_TRACED
+#define P_TRACED 0x00000800
+#endif
+#ifndef PT_DENY_ATTACH
+#define PT_DENY_ATTACH 31
+#endif
 
 // ---------------------------------------------------------------- lib API
 // Chu ky da verify bang disasm (bypass.a: freefire.mm.o @0x2bb4):
