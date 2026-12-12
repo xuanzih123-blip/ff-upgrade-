@@ -59,7 +59,16 @@
 // Chu ky da verify bang disasm (bypass.a: freefire.mm.o @0x2bb4):
 //   str x2,[record+0x48] ; ldr x8,[record+0x28] ; add x0,x8,addr
 // -> tra ve con tro trampoline (goi ham goc), NULL neu that bai.
+#if defined(UP_NO_ARCHIVE)
+// Build chan doan khong co bypass.a: hook tra NULL -> moi tang thanh no-op,
+// chi con log. Dung de phan biet crash do archive hay do chinh viec inject.
+void* StaticInlineHookFunction2(void* addr, unsigned long long unused, void* replace) {
+    (void)addr; (void)unused; (void)replace;
+    return NULL;
+}
+#else
 void* StaticInlineHookFunction2(void* addr, unsigned long long unused, void* replace);
+#endif
 
 #define LOG(fmt, ...) ffup_log(fmt, ##__VA_ARGS__)
 
@@ -467,6 +476,11 @@ static void install(int flags) {
 // Tre 0.5s de constructor cua lib goc (bypass.a) hook xong truoc.
 __attribute__((constructor)) static void ffup_ctor(void) {
     ffup_log_open();
+#if defined(UP_NO_ARCHIVE)
+    LOG("build = NO ARCHIVE (stub hooker)");
+#else
+    LOG("build = CO ARCHIVE (bypass.a)");
+#endif
     g_flags = ffup_flags_read();
     LOG("ctor xong, hen install sau 0.5s");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
