@@ -24,7 +24,7 @@ jobs:
           test -f bypass.a || { echo "thieu ios_bypass/bypass.a"; exit 1; }
           ls -l bypass.a
 
-      - name: Build
+      - name: Build (co archive)
         run: |
           cd ios_bypass
           chmod +x build.sh
@@ -33,8 +33,16 @@ jobs:
           otool -L libffupgrade.dylib
           nm -u libffupgrade.dylib | grep -i -E "StaticInline|Zexis" || true
 
+      - name: Build (khong archive, chan doan)
+        run: |
+          cd ios_bypass
+          LIB=none OUT=libffupgrade-noarch.dylib ./build.sh
+          file libffupgrade-noarch.dylib
+
       - uses: actions/upload-artifact@v4
         with:
           name: libffupgrade
-          path: ios_bypass/libffupgrade.dylib
+          path: |
+            ios_bypass/libffupgrade.dylib
+            ios_bypass/libffupgrade-noarch.dylib
           if-no-files-found: error
