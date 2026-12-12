@@ -39,6 +39,7 @@
 #include <mach/task.h>
 #include <objc/runtime.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -60,7 +61,7 @@
 // -> tra ve con tro trampoline (goi ham goc), NULL neu that bai.
 void* StaticInlineHookFunction2(void* addr, unsigned long long unused, void* replace);
 
-#define LOG(fmt, ...) NSLog(@"[ffup] " fmt, ##__VA_ARGS__)
+#define LOG(fmt, ...) ffup_log(fmt, ##__VA_ARGS__)
 
 enum {
     UP_PTRACE = 1 << 0,
@@ -72,7 +73,48 @@ enum {
     UP_SCAN_PATCH = 1 << 6    // hunter: hook ham chua chuoi -> return 0 (co rui ro)
 };
 
-static int g_flags = UP_PTRACE | UP_SYSCTL | UP_DYLD | UP_OBJC | UP_ANO | UP_SCAN;
+// Mac dinh 0 = che do chan doan: khong hook gi, chi ghi log.
+// Bat tung tang bang file $HOME/Documents/ffup.flags (1 so nguyen, vd: 1, 3, 7, 15, 31).
+static int g_flags = 0;
+static FILE* g_log = NULL;
+
+static void ffup_log(const char* fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    char buf[1024];
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    NSLog(@"[ffup] %s", buf);
+    if (g_log) {
+        fprintf(g_log, "%s\n", buf);
+        fflush(g_log);
+    }
+}
+
+static void ffup_log_open(void) {
+    const char* home = getenv("HOME");
+    char path[512];
+    snprintf(path, sizeof(path), "%s/Documents/ffup.log", home ? home : "/tmp");
+    g_log = fopen(path, "a");
+    ffup_log("---- ffup start pid=%d home=%s ----", getpid(), home ? home : "?");
+}
+
+static int ffup_flags_read(void) {
+    const char* home = getenv("HOME");
+    char path[512];
+    snprintf(path, sizeof(path), "%s/Documents/ffup.flags", home ? home : "/tmp");
+    FILE* f = fopen(path, "r");
+    if (!f) {
+        ffup_log("flags file khong co -> 0 (chan doan)");
+        return 0;
+    }
+    int v = 0;
+    if (fscanf(f, "%d", &v) != 1) v = 0;
+    fclose(f);
+    ffup_log("flags file = %d", v);
+    return v;
+}
+
 
 static const char* kSuspect[] = {
     "frida", "cydia", "substrate", "ellekit", "libhooker", "substitute",
@@ -370,8 +412,10 @@ static void hunt_all(void) {
 // ---------------------------------------------------------------- install
 static void install(int flags) {
     g_flags = flags;
+    LOG("install begin flags=%d", flags);
 
     if (flags & UP_PTRACE) {
+        LOG("layer ptrace");
         orig_ptrace = (int (*)(int, pid_t, void*, int))hook(dlsym(RTLD_DEFAULT, "ptrace"),
                                                            (void*)hooked_ptrace);
         hook(dlsym(RTLD_DEFAULT, "getppid"), (void*)hooked_getppid);
@@ -379,36 +423,58 @@ static void install(int flags) {
                                                 mach_msg_type_number_t*, exception_handler_array_t,
                                                 exception_behavior_array_t, thread_state_flavor_array_t))
             hook(dlsym(RTLD_DEFAULT, "task_get_exception_ports"), (void*)hooked_get_exc_ports);
+        LOG("layer ptrace done %p %p", (void*)orig_ptrace, (void*)orig_get_exc_ports);
     }
     if (flags & UP_SYSCTL) {
+        LOG("layer sysctl");
         orig_sysctl = (int (*)(int*, u_int, void*, size_t*, void*, size_t))
             hook(dlsym(RTLD_DEFAULT, "sysctl"), (void*)hooked_sysctl);
+        LOG("layer sysctl done %p", (void*)orig_sysctl);
     }
     if (flags & UP_DYLD) {
+        LOG("layer dyld");
         orig_image_count = (uint32_t (*)(void))hook(dlsym(RTLD_DEFAULT, "dyld_image_count"),
                                                     (void*)hooked_image_count);
         orig_image_name = (const char* (*)(uint32_t))hook(dlsym(RTLD_DEFAULT, "dyld_get_image_name"),
                                                           (void*)hooked_image_name);
         orig_dladdr = (int (*)(const void*, Dl_info*))hook(dlsym(RTLD_DEFAULT, "dladdr"),
                                                            (void*)hooked_dladdr);
+        LOG("layer dyld done %p %p %p", (void*)orig_image_count, (void*)orig_image_name, (void*)orig_dladdr);
     }
     if (flags & UP_OBJC) {
+        LOG("layer objc");
         Method m = class_getInstanceMethod([NSFileManager class],
                                           @selector(contentsOfDirectoryAtPath:error:));
         if (m) orig_contents = (NSArray* (*)(id, SEL, NSString*, NSError**))
             method_setImplementation(m, (IMP)hooked_contents);
         Method u = class_getInstanceMethod([UIApplication class], @selector(canOpenURL:));
         if (u) orig_can_open = (BOOL (*)(id, SEL, NSURL*))method_setImplementation(u, (IMP)hooked_can_open);
+        LOG("layer objc done");
     }
-    if (flags & UP_ANO) install_ano();
-    if (flags & UP_SCAN) hunt_all();
+    if (flags & UP_ANO) {
+        LOG("layer ano");
+        install_ano();
+    }
+    if (flags & UP_SCAN) {
+        LOG("layer scan");
+        hunt_all();
+        LOG("layer scan done");
+    }
 
-    LOG("installed flags=0x%x ptrace=%p sysctl=%p dyld=%p", flags,
-        (void*)orig_ptrace, (void*)orig_sysctl, (void*)orig_image_name);
+    LOG("install end");
 }
 
 // Tre 0.5s de constructor cua lib goc (bypass.a) hook xong truoc.
 __attribute__((constructor)) static void ffup_ctor(void) {
+    ffup_log_open();
+    g_flags = ffup_flags_read();
+    LOG("ctor xong, hen install sau 0.5s");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{ install(g_flags); });
+                   dispatch_get_main_queue(), ^{
+        @try {
+            install(g_flags);
+        } @catch (NSException* e) {
+            LOG("EXCEPTION %s: %s", e.name.UTF8String, e.reason.UTF8String);
+        }
+    });
 }
