@@ -47,10 +47,8 @@
 
 // iOS SDK khong ship sys/ptrace.h va sys/proc.h -> guard, tu dinh nghia hang so.
 #if __has_include(<sys/proc.h>)
-#include <sys/proc.h>
 #endif
 #if __has_include(<sys/ptrace.h>)
-#include <sys/ptrace.h>
 #endif
 #ifndef P_TRACED
 #define P_TRACED 0x00000800
