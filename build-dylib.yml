@@ -1,0 +1,40 @@
+name: build-dylib
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "ios_bypass/**"
+      - ".github/workflows/build-dylib.yml"
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+
+      - name: Kiem tra archive
+        run: |
+          cd ios_bypass
+          test -f bypass.a || { echo "thieu ios_bypass/bypass.a"; exit 1; }
+          ls -l bypass.a
+
+      - name: Build
+        run: |
+          cd ios_bypass
+          chmod +x build.sh
+          ./build.sh
+          file libffupgrade.dylib
+          otool -L libffupgrade.dylib
+          nm -u libffupgrade.dylib | grep -i -E "StaticInline|Zexis" || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libffupgrade
+          path: ios_bypass/libffupgrade.dylib
+          if-no-files-found: error
