@@ -39,19 +39,16 @@
 #include <mach/task.h>
 #include <objc/runtime.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/sysctl.h>
 #include <sys/types.h>
 #include <unistd.h>
 
-// iOS SDK khong ship sys/ptrace.h va sys/proc.h -> guard, tu dinh nghia hang so.
-#if __has_include(<sys/proc.h>)
-#endif
+// iOS SDK khong ship sys/ptrace.h (header chi co tren macOS).
 #if __has_include(<sys/ptrace.h>)
-#endif
-#ifndef P_TRACED
-#define P_TRACED 0x00000800
+#include <sys/ptrace.h>
 #endif
 #ifndef PT_DENY_ATTACH
 #define PT_DENY_ATTACH 31
@@ -111,18 +108,31 @@ static int hooked_ptrace(int req, pid_t pid, void* addr, int data) {
 static pid_t hooked_getppid(void) { return 1; }
 
 // ---------------------------------------------------------------- sysctl
+// Khong dung struct kinfo_proc (layout iOS khac macOS, de vo khi compile):
+// hoi that vao buffer tam, roi tra buffer 0 -> p_flag=0, p_comm rong.
 static int (*orig_sysctl)(int*, u_int, void*, size_t*, void*, size_t);
 static int hooked_sysctl(int* name, u_int namelen, void* oldp, size_t* oldlenp,
                          void* newp, size_t newlen) {
-    int r = orig_sysctl ? orig_sysctl(name, namelen, oldp, oldlenp, newp, newlen) : -1;
-    if (r == 0 && oldp && oldlenp && *oldlenp >= sizeof(struct kinfo_proc) &&
-        name && namelen >= 4 && name[0] == CTL_KERN && name[1] == KERN_PROC &&
-        name[2] == KERN_PROC_PID) {
-        struct kinfo_proc* kp = (struct kinfo_proc*)oldp;
-        kp->kp_proc.p_flag &= ~P_TRACED;
-        kp->kp_proc.p_ppid = 1;
+    if (name && namelen >= 4 && name[0] == CTL_KERN && name[1] == KERN_PROC &&
+        name[2] == KERN_PROC_PID && oldp && oldlenp) {
+        const size_t cap = *oldlenp;
+        if (cap > 0 && cap <= 4096 && orig_sysctl) {
+            void* tmp = calloc(1, cap);
+            if (tmp) {
+                size_t got = cap;
+                const int r = orig_sysctl(name, namelen, tmp, &got, newp, newlen);
+                if (r == 0) {
+                    memset(oldp, 0, cap);
+                    *oldlenp = got;
+                    free(tmp);
+                    return 0;
+                }
+                free(tmp);
+                return r;
+            }
+        }
     }
-    return r;
+    return orig_sysctl ? orig_sysctl(name, namelen, oldp, oldlenp, newp, newlen) : -1;
 }
 
 // ---------------------------------------------------------------- debugger
